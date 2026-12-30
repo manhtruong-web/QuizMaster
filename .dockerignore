@@ -1,0 +1,10 @@
+.git
+.local-backups
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/pytest-cache-files-*
+**/uploads
+**/.env
+**/.env.*

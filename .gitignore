@@ -1,0 +1,16 @@
+**/node_modules/
+**/dist/
+**/__pycache__/
+**/.pytest_cache/
+**/.pytest-tmp/
+**/pytest-cache-files-*/
+**/uploads/**
+**/.env
+**/.env.*
+!**/.env.example
+.local-backups/
+**/.local-backups/
+*.bak
+*.bacpac
+*.dacpac
+*.log

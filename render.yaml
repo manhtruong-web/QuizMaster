@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: quizmaster-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./QuizMaster/backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: TEACHER_REGISTRATION_CODE
+        sync: false
+      - key: DB_SERVER
+        sync: false
+      - key: DB_PORT
+        value: "1433"
+      - key: DB_NAME
+        value: QuizMasterDB
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_ENCRYPT
+        value: "true"
+      - key: DB_TRUST_CERT
+        value: "false"
+      - key: CLIENT_ORIGIN
+        sync: false
