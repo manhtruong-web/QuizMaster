@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS exams (
   accesscode varchar(12) NOT NULL UNIQUE,
   durationminutes integer NOT NULL CHECK (durationminutes BETWEEN 1 AND 300),
   ispublished boolean NOT NULL DEFAULT false,
+  isdeleted boolean NOT NULL DEFAULT false,
   shufflequestions boolean NOT NULL DEFAULT true,
   shuffleanswers boolean NOT NULL DEFAULT true,
   exammode varchar(20) NOT NULL DEFAULT 'test' CHECK (exammode IN ('practice','test')),

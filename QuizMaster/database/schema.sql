@@ -77,6 +77,7 @@ CREATE TABLE dbo.Exams(
   AccessCode VARCHAR(12) NOT NULL UNIQUE,
   DurationMinutes INT NOT NULL CHECK(DurationMinutes BETWEEN 1 AND 300),
   IsPublished BIT NOT NULL DEFAULT 0,
+  IsDeleted BIT NOT NULL DEFAULT 0,
   ShuffleQuestions BIT NOT NULL DEFAULT 1,
   ShuffleAnswers BIT NOT NULL DEFAULT 1,
   ExamMode VARCHAR(20) NOT NULL DEFAULT 'test'

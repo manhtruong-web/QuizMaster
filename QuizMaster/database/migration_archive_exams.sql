@@ -1,0 +1,6 @@
+USE QuizMasterDB;
+GO
+
+IF COL_LENGTH('dbo.Exams','IsDeleted') IS NULL
+  ALTER TABLE dbo.Exams ADD IsDeleted BIT NOT NULL CONSTRAINT DF_Exams_IsDeleted DEFAULT 0 WITH VALUES;
+GO

@@ -141,9 +141,9 @@ function Result(){
 }
 
 function Exams(){
- const[subjects,S]=useState([]),[qs,Q]=useState([]),[exams,E]=useState([]),[error,ER]=useState('');
+ const[subjects,S]=useState([]),[qs,Q]=useState([]),[exams,E]=useState([]),[archived,EA]=useState([]),[error,ER]=useState('');
  const[form,F]=useState({title:'',subjectId:'',durationMinutes:30,questionIds:[],shuffleQuestions:true,shuffleAnswers:true,isPublished:false,examMode:'test',revealAnswers:false});
- async function load(){try{const[a,b,c]=await Promise.all([api.get('/subjects'),api.get('/questions'),api.get('/exams')]);S(a.data);Q(b.data);E(c.data);if(!form.subjectId&&a.data[0])F(v=>({...v,subjectId:String(a.data[0].Id)}));}catch(e){ER(msg(e));}}
+ async function load(){try{const[a,b,c,d]=await Promise.all([api.get('/subjects'),api.get('/questions'),api.get('/exams'),api.get('/exams/archived')]);S(a.data);Q(b.data);E(c.data);EA(d.data);if(!form.subjectId&&a.data[0])F(v=>({...v,subjectId:String(a.data[0].Id)}));}catch(e){ER(msg(e));}}
  useEffect(()=>{load();},[]);
  const subjectQuestions=qs.filter(q=>!form.subjectId||String(q.SubjectId)===String(form.subjectId));
  const subjectQuestionIds=subjectQuestions.map(q=>Number(q.Id));
@@ -153,7 +153,8 @@ function Exams(){
  function toggleAllSubjectQuestions(){F(v=>{const ids=subjectQuestions.map(q=>Number(q.Id)),all=ids.length>0&&ids.every(id=>v.questionIds.includes(id));return{...v,questionIds:all?v.questionIds.filter(id=>!ids.includes(id)):[...new Set([...v.questionIds,...ids])]};});}
  async function create(e){e.preventDefault();ER('');try{const{data}=await api.post('/exams',form);alert(`Tạo đề thành công. Mã đề: ${data.AccessCode}`);F(v=>({...v,title:'',questionIds:[]}));load();}catch(e){ER(msg(e));}}
  async function publish(x){try{await api.put(`/exams/${x.Id}/publish`,{isPublished:!x.IsPublished});load();}catch(e){ER(msg(e));}}
- async function del(x){if(confirm('Xóa đề thi?'))try{await api.delete(`/exams/${x.Id}`);load();}catch(e){ER(msg(e));}}
+ async function del(x){if(confirm(`Đưa “${x.Title}” vào mục Đề đã xóa? Học sinh sẽ không thể mở đề này nữa. ${x.StudentCount?'Các lượt thi và bài làm cũ vẫn được giữ.':''}`))try{await api.delete(`/exams/${x.Id}`);load();}catch(e){ER(msg(e));}}
+ async function restore(x){try{await api.put(`/exams/${x.Id}/restore`);load();}catch(e){ER(msg(e));}}
  async function share(x){const url=`${window.location.origin}/exam/${encodeURIComponent(x.AccessCode)}`;try{await navigator.clipboard.writeText(url);alert('Đã sao chép link bài thi. Gửi link này cho học sinh.');}catch{window.prompt('Sao chép link bài thi cho học sinh:',url);}}
  return <main>
   <PageTitle title="Quản lý đề thi" subtitle="Tạo, cấu hình và chỉnh sửa đề thi."/>
@@ -172,8 +173,9 @@ function Exams(){
      <button className="primary" disabled={!form.questionIds.length}>Tạo đề thi</button>
     </form>
    </section>
-   <section className="panel"><h3>Đề thi đã tạo ({exams.length})</h3>{exams.map(x=><div className="examrow" key={x.Id}><div><b>{x.Title}</b><small>{x.SubjectName} · {x.QuestionCount} câu · {x.DurationMinutes} phút · {x.ExamMode==='practice'?'Luyện tập':'Thi chính thức'}</small><div className="code">Mã đề: {x.AccessCode}</div><span className={x.IsPublished?'status on':'status'}>{x.IsPublished?'Đã công bố':'Chưa công bố'}</span></div><div className="actions"><Link className="ghost" to={`/exams/${x.Id}/edit`}>Sửa</Link><Link className="ghost" to={`/exams/${x.Id}/history`}>Học sinh ({x.StudentCount||0})</Link><button className="ghost" onClick={()=>share(x)} disabled={!x.IsPublished} title={!x.IsPublished?'Hãy công bố đề trước khi chia sẻ':''}>Chia sẻ link</button><button className="ghost" onClick={()=>publish(x)}>{x.IsPublished?'Ẩn đề':'Công bố'}</button><button className="danger ghost" onClick={()=>del(x)}><Trash2 size={15}/></button></div></div>)}</section>
+   <section className="panel"><h3>Đề thi đã tạo ({exams.length})</h3>{exams.map(x=><div className="examrow" key={x.Id}><div><b>{x.Title}</b><small>{x.SubjectName} · {x.QuestionCount} câu · {x.DurationMinutes} phút · {x.ExamMode==='practice'?'Luyện tập':'Thi chính thức'}</small><div className="code">Mã đề: {x.AccessCode}</div><span className={x.IsPublished?'status on':'status'}>{x.IsPublished?'Đã công bố':'Chưa công bố'}</span></div><div className="actions"><Link className="ghost" to={`/exams/${x.Id}/edit`}>Sửa</Link><Link className="ghost" to={`/exams/${x.Id}/history`}>Học sinh ({x.StudentCount||0})</Link><button className="ghost" onClick={()=>share(x)} disabled={!x.IsPublished} title={!x.IsPublished?'Hãy công bố đề trước khi chia sẻ':''}>Chia sẻ link</button><button className="ghost" onClick={()=>publish(x)}>{x.IsPublished?'Ẩn đề':'Công bố'}</button><button className="danger ghost" title="Đưa vào mục đã xóa" aria-label={`Đưa ${x.Title} vào mục đã xóa`} onClick={()=>del(x)}><Trash2 size={15}/></button></div></div>)}{!exams.length&&<p className="muted">Chưa có đề thi.</p>}</section>
   </div>
+  {archived.length>0&&<section className="panel archived-exams"><h3>Đề đã xóa ({archived.length})</h3><p className="muted">Các lượt thi cũ vẫn được lưu và xem lại. Khôi phục đề nếu cần dùng lại.</p>{archived.map(x=><div className="examrow" key={x.Id}><div><b>{x.Title}</b><small>{x.SubjectName} · {x.QuestionCount} câu · {x.StudentCount||0} lượt thi</small></div><div className="actions"><Link className="ghost" to={`/exams/${x.Id}/history`}>Xem lượt thi</Link><button className="ghost" onClick={()=>restore(x)}>Khôi phục đề</button></div></div>)}</section>}
  </main>;
 }
 

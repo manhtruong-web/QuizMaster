@@ -389,7 +389,8 @@ app.post('/api/questions/import/save',auth,teacherOnly,async(req,res)=>{
 });
 
 // Exams
-app.get('/api/exams',auth,teacherOnly,async(req,res)=>{const p=await db(),r=await p.request().input('u',sql.Int,req.user.id).query('SELECT e.*,s.Name SubjectName,(SELECT COUNT(*) FROM ExamQuestions x WHERE x.ExamId=e.Id) QuestionCount,(SELECT COUNT(DISTINCT a.StudentId)+COALESCE(SUM(CASE WHEN a.StudentId IS NULL THEN 1 ELSE 0 END),0) FROM ExamAttempts a WHERE a.ExamId=e.Id) StudentCount FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.CreatedBy=@u ORDER BY e.Id DESC');res.json(r.recordset);});
+app.get('/api/exams',auth,teacherOnly,async(req,res)=>{const p=await db(),r=await p.request().input('u',sql.Int,req.user.id).query('SELECT e.*,s.Name SubjectName,(SELECT COUNT(*) FROM ExamQuestions x WHERE x.ExamId=e.Id) QuestionCount,(SELECT COUNT(DISTINCT a.StudentId)+COALESCE(SUM(CASE WHEN a.StudentId IS NULL THEN 1 ELSE 0 END),0) FROM ExamAttempts a WHERE a.ExamId=e.Id) StudentCount FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.CreatedBy=@u AND e.IsDeleted=0 ORDER BY e.Id DESC');res.json(r.recordset);});
+app.get('/api/exams/archived',auth,teacherOnly,async(req,res)=>{const p=await db(),r=await p.request().input('u',sql.Int,req.user.id).query('SELECT e.*,s.Name SubjectName,(SELECT COUNT(*) FROM ExamQuestions x WHERE x.ExamId=e.Id) QuestionCount,(SELECT COUNT(DISTINCT a.StudentId)+COALESCE(SUM(CASE WHEN a.StudentId IS NULL THEN 1 ELSE 0 END),0) FROM ExamAttempts a WHERE a.ExamId=e.Id) StudentCount FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.CreatedBy=@u AND e.IsDeleted=1 ORDER BY e.Id DESC');res.json(r.recordset);});
 app.post('/api/exams',auth,teacherOnly,async(req,res)=>{
  try{const {title,subjectId,durationMinutes,questionIds,shuffleQuestions=true,shuffleAnswers=true,isPublished=false,examMode='test',revealAnswers=false}=req.body;
  if(!title?.trim()||!Number.isInteger(Number(subjectId))||Number(subjectId)<1||!Number.isInteger(Number(durationMinutes))||durationMinutes<1||!Array.isArray(questionIds)||!questionIds.length||questionIds.length>500)return res.status(400).json({message:'Nhập tên, môn học, thời gian và chọn từ 1 đến 500 câu hỏi.'});
@@ -412,7 +413,7 @@ app.get('/api/exams/:id/detail',auth,teacherOnly,async(req,res)=>{
  try{
   const p=await db();
   const exam=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id)
-   .query('SELECT e.*,s.Name SubjectName FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.Id=@id AND e.CreatedBy=@u');
+   .query('SELECT e.*,s.Name SubjectName FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.Id=@id AND e.CreatedBy=@u AND e.IsDeleted=0');
   if(!exam.recordset[0])return res.status(404).json({message:'Không tìm thấy đề thi.'});
   const details=await p.request().input('id',sql.Int,req.params.id).query(`
     SELECT q.Id,q.SubjectId,q.Content,q.ImagePath,q.Explanation,q.QuestionType,
@@ -436,7 +437,7 @@ app.put('/api/exams/:id',auth,teacherOnly,async(req,res)=>{
   if(!['practice','test'].includes(examMode))return res.status(400).json({message:'Chế độ đề không hợp lệ.'});
   const p=await db(),tx=new sql.Transaction(p);await tx.begin();
   try{
-   const owner=await new sql.Request(tx).input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query('SELECT Id FROM Exams WHERE Id=@id AND CreatedBy=@u');
+   const owner=await new sql.Request(tx).input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query('SELECT Id FROM Exams WHERE Id=@id AND CreatedBy=@u AND IsDeleted=0');
    if(!owner.recordset[0])throw new Error('Không tìm thấy đề thi hoặc bạn không có quyền sửa.');
    await new sql.Request(tx).input('id',sql.Int,req.params.id).input('t',sql.NVarChar,title.trim()).input('s',sql.Int,subjectId)
     .input('d',sql.Int,durationMinutes).input('sq',sql.Bit,!!shuffleQuestions).input('sa',sql.Bit,!!shuffleAnswers).input('pub',sql.Bit,!!isPublished)
@@ -483,16 +484,17 @@ app.put('/api/exams/:id',auth,teacherOnly,async(req,res)=>{
   }catch(e){await tx.rollback();throw e;}
  }catch(e){res.status(400).json({message:'Không thể lưu thay đổi đề thi.',detail:e.message});}
 });
-app.put('/api/exams/:id/publish',auth,teacherOnly,async(req,res)=>{const p=await db();await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).input('v',sql.Bit,!!req.body.isPublished).query('UPDATE Exams SET IsPublished=@v WHERE Id=@id AND CreatedBy=@u');res.json({message:'Đã cập nhật trạng thái đề thi.'});});
-app.delete('/api/exams/:id',auth,teacherOnly,async(req,res)=>{try{const p=await db();await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query('DELETE FROM Exams WHERE Id=@id AND CreatedBy=@u');res.json({message:'Đã xóa đề thi.'});}catch(e){res.status(409).json({message:'Không thể xóa đề thi đã có lượt thi.'});}});
+app.put('/api/exams/:id/publish',auth,teacherOnly,async(req,res)=>{const p=await db();await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).input('v',sql.Bit,!!req.body.isPublished).query('UPDATE Exams SET IsPublished=@v WHERE Id=@id AND CreatedBy=@u AND IsDeleted=0');res.json({message:'Đã cập nhật trạng thái đề thi.'});});
+app.delete('/api/exams/:id',auth,teacherOnly,async(req,res)=>{try{const p=await db(),r=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query('UPDATE Exams SET IsDeleted=1,IsPublished=0 WHERE Id=@id AND CreatedBy=@u AND IsDeleted=0');if(!r.rowsAffected[0])return res.status(404).json({message:'Không tìm thấy đề thi.'});res.json({message:'Đã chuyển đề thi vào mục đã xóa. Lịch sử các lượt thi vẫn được giữ.'});}catch(e){res.status(500).json({message:'Không thể xóa đề thi.',detail:e.message});}});
+app.put('/api/exams/:id/restore',auth,teacherOnly,async(req,res)=>{try{const p=await db(),r=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query('UPDATE Exams SET IsDeleted=0 WHERE Id=@id AND CreatedBy=@u AND IsDeleted=1');if(!r.rowsAffected[0])return res.status(404).json({message:'Không tìm thấy đề thi đã xóa.'});res.json({message:'Đã khôi phục đề thi. Hãy công bố lại nếu muốn học sinh tiếp tục tham gia.'});}catch(e){res.status(500).json({message:'Không thể khôi phục đề thi.',detail:e.message});}});
 app.get('/api/exams/code/:code',async(req,res)=>{
- const p=await db(),r=await p.request().input('c',sql.VarChar,req.params.code.toUpperCase()).query('SELECT e.Id,e.Title,e.DurationMinutes,e.AccessCode,s.Name SubjectName FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.AccessCode=@c AND e.IsPublished=1');
+ const p=await db(),r=await p.request().input('c',sql.VarChar,req.params.code.toUpperCase()).query('SELECT e.Id,e.Title,e.DurationMinutes,e.AccessCode,s.Name SubjectName FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.AccessCode=@c AND e.IsPublished=1 AND e.IsDeleted=0');
  if(!r.recordset[0])return res.status(404).json({message:'Không tìm thấy đề thi hoặc đề chưa được công bố.'});res.json(r.recordset[0]);
 });
 app.post('/api/attempts/start',optionalAuth,async(req,res)=>{
  try{
  const p=await db(),code=String(req.body.code||'').trim().toUpperCase();
- const r=await p.request().input('c',sql.VarChar,code).query('SELECT * FROM Exams WHERE AccessCode=@c AND IsPublished=1');
+ const r=await p.request().input('c',sql.VarChar,code).query('SELECT * FROM Exams WHERE AccessCode=@c AND IsPublished=1 AND IsDeleted=0');
  const e=r.recordset[0];if(!e)return res.status(404).json({message:'Không tìm thấy đề thi hoặc đề chưa được công bố.'});
  const userId=req.user?.role==='student'?Number(req.user.id):null;
  let attempt=null,guestToken=null,guestTokenHash=null,guestName='';
