@@ -20,6 +20,10 @@ const normalizeDatabaseText=(value)=>{
  if(typeof value!=='string')return value;
  return value.replace(/^\uFEFF/,'').replace(/\u0000/g,'').replace(/\uFFFD/g,'').normalize('NFC').replace(/[ \t]+\n/g,'\n').trim();
 };
+const distributeExamPoints=(count)=>{
+ const totalCents=10000,base=Math.floor(totalCents/count),remainder=totalCents%count;
+ return Array.from({length:count},(_,index)=>(base+(index<remainder?1:0))/100);
+};
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadDir = path.resolve(__dirname, '../uploads');
 fs.mkdirSync(uploadDir,{recursive:true});
@@ -379,16 +383,21 @@ app.post('/api/questions/import/save',auth,teacherOnly,async(req,res)=>{
 });
 
 // Exams
-app.get('/api/exams',auth,teacherOnly,async(req,res)=>{const p=await db(),r=await p.request().input('u',sql.Int,req.user.id).query('SELECT e.*,s.Name SubjectName,(SELECT COUNT(*) FROM ExamQuestions x WHERE x.ExamId=e.Id) QuestionCount FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.CreatedBy=@u ORDER BY e.Id DESC');res.json(r.recordset);});
+app.get('/api/exams',auth,teacherOnly,async(req,res)=>{const p=await db(),r=await p.request().input('u',sql.Int,req.user.id).query('SELECT e.*,s.Name SubjectName,(SELECT COUNT(*) FROM ExamQuestions x WHERE x.ExamId=e.Id) QuestionCount,(SELECT COUNT(DISTINCT a.StudentId) FROM ExamAttempts a WHERE a.ExamId=e.Id) StudentCount FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.CreatedBy=@u ORDER BY e.Id DESC');res.json(r.recordset);});
 app.post('/api/exams',auth,teacherOnly,async(req,res)=>{
- try{const {title,subjectId,durationMinutes,questionIds,shuffleQuestions=true,shuffleAnswers=true,isPublished=false,examMode='test',revealAnswers=false,questionPoints={}}=req.body;
- if(!title?.trim()||!subjectId||!Number.isInteger(Number(durationMinutes))||durationMinutes<1||!Array.isArray(questionIds)||!questionIds.length)return res.status(400).json({message:'Nhập tên, môn học, thời gian và chọn câu hỏi.'});
+ try{const {title,subjectId,durationMinutes,questionIds,shuffleQuestions=true,shuffleAnswers=true,isPublished=false,examMode='test',revealAnswers=false}=req.body;
+ if(!title?.trim()||!Number.isInteger(Number(subjectId))||Number(subjectId)<1||!Number.isInteger(Number(durationMinutes))||durationMinutes<1||!Array.isArray(questionIds)||!questionIds.length||questionIds.length>500)return res.status(400).json({message:'Nhập tên, môn học, thời gian và chọn từ 1 đến 500 câu hỏi.'});
+ const selectedQuestionIds=questionIds.map(Number);
+ if(selectedQuestionIds.some(id=>!Number.isInteger(id)||id<1)||new Set(selectedQuestionIds).size!==selectedQuestionIds.length)return res.status(400).json({message:'Danh sách câu hỏi không hợp lệ hoặc có câu bị chọn lặp.'});
  if(!['practice','test'].includes(examMode))return res.status(400).json({message:'Chế độ đề không hợp lệ.'});
  const p=await db(),code=Math.random().toString(36).slice(2,8).toUpperCase(),tx=new sql.Transaction(p);await tx.begin();try{
+ const available=await new sql.Request(tx).input('s',sql.Int,Number(subjectId)).query('SELECT Id FROM Questions WHERE SubjectId=@s AND ISNULL(IsDeleted,0)=0');
+ const availableIds=new Set(available.recordset.map(row=>Number(row.Id)));
+ if(selectedQuestionIds.some(id=>!availableIds.has(id)))throw new Error('Tất cả câu hỏi phải thuộc môn đã chọn và chưa bị xóa.');
  const e=await new sql.Request(tx).input('t',sql.NVarChar,title).input('s',sql.Int,subjectId).input('c',sql.VarChar,code).input('d',sql.Int,durationMinutes).input('sq',sql.Bit,shuffleQuestions).input('sa',sql.Bit,shuffleAnswers).input('pub',sql.Bit,isPublished).input('mode',sql.VarChar,examMode).input('reveal',sql.Bit,examMode==='test'?!!revealAnswers:false).input('u',sql.Int,req.user.id).query('INSERT INTO Exams(Title,SubjectId,AccessCode,DurationMinutes,ShuffleQuestions,ShuffleAnswers,IsPublished,ExamMode,RevealAnswers,CreatedBy) OUTPUT INSERTED.* VALUES(@t,@s,@c,@d,@sq,@sa,@pub,@mode,@reveal,@u)');
- for(let i=0;i<questionIds.length;i++){
-  const point=Math.max(0.01,Math.min(100,Number(questionPoints[questionIds[i]]||1)));
-  await new sql.Request(tx).input('e',sql.Int,e.recordset[0].Id).input('q',sql.Int,questionIds[i]).input('o',sql.Int,i+1).input('p',sql.Decimal(6,2),point).query('INSERT INTO ExamQuestions(ExamId,QuestionId,SortOrder,PointValue) VALUES(@e,@q,@o,@p)');
+ const points=distributeExamPoints(selectedQuestionIds.length);
+ for(let i=0;i<selectedQuestionIds.length;i++){
+  await new sql.Request(tx).input('e',sql.Int,e.recordset[0].Id).input('q',sql.Int,selectedQuestionIds[i]).input('o',sql.Int,i+1).input('p',sql.Decimal(6,2),points[i]).query('INSERT INTO ExamQuestions(ExamId,QuestionId,SortOrder,PointValue) VALUES(@e,@q,@o,@p)');
  }
  await tx.commit();res.status(201).json(e.recordset[0]);}catch(err){await tx.rollback();throw err;}
  }catch(e){res.status(400).json({message:'Không thể tạo đề thi.',detail:e.message});}
@@ -428,6 +437,7 @@ app.put('/api/exams/:id',auth,teacherOnly,async(req,res)=>{
     .input('mode',sql.VarChar,examMode).input('reveal',sql.Bit,examMode==='test'?!!revealAnswers:false)
     .query('UPDATE Exams SET Title=@t,SubjectId=@s,DurationMinutes=@d,ShuffleQuestions=@sq,ShuffleAnswers=@sa,IsPublished=@pub,ExamMode=@mode,RevealAnswers=@reveal WHERE Id=@id');
    await new sql.Request(tx).input('id',sql.Int,req.params.id).query('DELETE FROM ExamQuestions WHERE ExamId=@id');
+   const pointValues=distributeExamPoints(questions.length);
    for(let i=0;i<questions.length;i++){
     const item=questions[i],content=normalizeDatabaseText(item.content||'');
     const answers=Array.isArray(item.answers)?item.answers:[];
@@ -460,8 +470,7 @@ app.put('/api/exams/:id',auth,teacherOnly,async(req,res)=>{
        .input('ok',sql.Bit,!!answers[j].isCorrect).query('INSERT INTO Answers(QuestionId,Content,IsCorrect) VALUES(@q,@c,@ok)');
      }
     }
-    const point=Math.max(0.01,Math.min(100,Number(item.pointValue||1)));
-    await new sql.Request(tx).input('e',sql.Int,req.params.id).input('q',sql.Int,questionId).input('o',sql.Int,i+1).input('p',sql.Decimal(6,2),point)
+    await new sql.Request(tx).input('e',sql.Int,req.params.id).input('q',sql.Int,questionId).input('o',sql.Int,i+1).input('p',sql.Decimal(6,2),pointValues[i])
      .query('INSERT INTO ExamQuestions(ExamId,QuestionId,SortOrder,PointValue) VALUES(@e,@q,@o,@p)');
    }
    await tx.commit();res.json({message:'Đã lưu thay đổi đề thi.'});

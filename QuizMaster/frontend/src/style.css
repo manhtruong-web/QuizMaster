@@ -78,3 +78,10 @@
 .answer-tag.selected-tag{color:#a22d2d}
 @media(max-width:800px){.stats.result-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.review-answer-tags{justify-content:flex-start;width:100%;margin:4px 0 0}.review-option{flex-wrap:wrap}.result-actions>*{flex:1 1 100%}}
 .question-explanation{margin-top:9px;padding:10px 12px;border-left:3px solid #554be5;border-radius:0 8px 8px 0;background:#f7f7ff;color:#536078;white-space:pre-wrap;line-height:1.55;font-size:13px}
+.question-selection-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.question-selection-toolbar h4{margin:8px 0}
+.question-score-note{margin:5px 0 10px;color:#68748a;font-size:13px}
+.question-pick-item{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #edf0f5}
+.question-pick-item:last-child{border-bottom:0}
+.question-pick-item label{flex:1}
+.question-pick-item>span{flex:0 0 auto;color:#5148d9;font-size:12px;font-weight:700;padding-top:2px}
