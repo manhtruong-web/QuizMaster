@@ -28,5 +28,7 @@ services:
         value: "true"
       - key: DB_TRUST_CERT
         value: "false"
+      - key: DATABASE_URL
+        sync: false
       - key: CLIENT_ORIGIN
         sync: false

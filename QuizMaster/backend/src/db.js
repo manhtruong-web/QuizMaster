@@ -1,115 +1,144 @@
-import sql from 'mssql';
 import 'dotenv/config';
+import pg from 'pg';
+import sqlServer from 'mssql';
 
-const config = {
-  server: process.env.DB_SERVER || 'localhost',
-  port: Number(process.env.DB_PORT || 1433),
-  database: process.env.DB_NAME || 'QuizMasterDB',
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  options: {
-    encrypt: process.env.DB_ENCRYPT === 'true',
-    trustServerCertificate: process.env.DB_TRUST_CERT !== 'false'
-  },
-  pool: { max: 10, min: 0, idleTimeoutMillis: 30000 }
+const { Pool } = pg;
+const type = (..._args) => ({ type: true });
+const sql = {
+  Int: type,
+  NVarChar: type,
+  VarChar: type,
+  Decimal: type,
+  Bit: type,
+  VarBinary: type,
+  MAX: -1
 };
-let pool;
-export async function db() {
-  if (!pool) {
-    pool = await sql.connect(config);
-    await pool.request().query(`
-      IF COL_LENGTH('dbo.Questions', 'QuestionType') IS NULL
-        ALTER TABLE dbo.Questions
-        ADD QuestionType NVARCHAR(20) NOT NULL
-        CONSTRAINT DF_Questions_QuestionType DEFAULT 'single';
 
-      IF OBJECT_ID('dbo.QuestionImportBatches','U') IS NULL
-        CREATE TABLE dbo.QuestionImportBatches(
-          Id INT IDENTITY PRIMARY KEY,
-          FileName NVARCHAR(260) NOT NULL,
-          SubjectId INT NOT NULL REFERENCES Subjects(Id),
-          ImportedBy INT NOT NULL REFERENCES Users(Id),
-          ImportedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
-        );
+const propertyNames = new Map(
+  'Id FullName Email PasswordHash Role CreatedAt Name Description CreatedBy CreatorName TeacherId StudentName SubjectId FileName FilePath ImportedBy ImportedAt TopicId Content ImagePath Explanation IsDeleted IsCorrect QuestionType ImportBatchId MimeType PointValue Title AccessCode DurationMinutes IsPublished ShuffleQuestions ShuffleAnswers ExamMode RevealAnswers StudentId StartedAt SubmittedAt Score CorrectCount WrongCount UnansweredCount Status ExamId QuestionId AnswerId UpdatedAt SortOrder AttemptId AttemptQuestionOrder Total EarnedPoints TotalPoints SubjectName QuestionCount ImportFileName ImportDate Count Correct Wrong n'.split(' ').map(name => [name.toLowerCase(), name])
+);
+const numericResultColumns = new Set(['n','count','questioncount','total','correct','wrong','earnedpoints','totalpoints','pointvalue','score']);
 
-      IF COL_LENGTH('dbo.Questions','ImportBatchId') IS NULL
-        ALTER TABLE dbo.Questions ADD ImportBatchId INT NULL;
-
-      IF NOT EXISTS(SELECT 1 FROM sys.foreign_keys WHERE name='FK_Questions_QuestionImportBatches')
-        ALTER TABLE dbo.Questions ADD CONSTRAINT FK_Questions_QuestionImportBatches
-          FOREIGN KEY(ImportBatchId) REFERENCES dbo.QuestionImportBatches(Id);
-
-      IF OBJECT_ID('dbo.Topics','U') IS NULL
-        CREATE TABLE Topics(
-          Id INT IDENTITY PRIMARY KEY,
-          SubjectId INT NOT NULL REFERENCES Subjects(Id) ON DELETE CASCADE,
-          Name NVARCHAR(150) NOT NULL,
-          CreatedBy INT NOT NULL REFERENCES Users(Id),
-          CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-          CONSTRAINT UQ_Topics_Subject_Name UNIQUE(SubjectId,Name)
-        );
-
-      IF COL_LENGTH('dbo.Questions','TopicId') IS NULL
-        ALTER TABLE dbo.Questions
-        ADD TopicId INT NULL REFERENCES Topics(Id);
-
-      IF COL_LENGTH('dbo.Questions','Explanation') IS NULL
-        ALTER TABLE dbo.Questions ADD Explanation NVARCHAR(MAX) NULL;
-
-      IF COL_LENGTH('dbo.Questions','IsDeleted') IS NULL
-        ALTER TABLE dbo.Questions ADD IsDeleted BIT NOT NULL
-        CONSTRAINT DF_Questions_IsDeleted DEFAULT 0;
-
-      IF COL_LENGTH('dbo.Exams','ExamMode') IS NULL
-        ALTER TABLE dbo.Exams ADD ExamMode VARCHAR(20) NOT NULL
-        CONSTRAINT DF_Exams_ExamMode DEFAULT 'test';
-
-      IF COL_LENGTH('dbo.Exams','RevealAnswers') IS NULL
-        ALTER TABLE dbo.Exams ADD RevealAnswers BIT NOT NULL
-        CONSTRAINT DF_Exams_RevealAnswers DEFAULT 0;
-
-      IF COL_LENGTH('dbo.ExamQuestions','PointValue') IS NULL
-        ALTER TABLE dbo.ExamQuestions ADD PointValue DECIMAL(6,2) NOT NULL
-        CONSTRAINT DF_ExamQuestions_PointValue DEFAULT 1;
-
-      IF OBJECT_ID('dbo.AttemptQuestions','U') IS NULL
-        CREATE TABLE AttemptQuestions(
-          AttemptId INT NOT NULL REFERENCES ExamAttempts(Id) ON DELETE CASCADE,
-          SortOrder INT NOT NULL,
-          QuestionId INT NOT NULL,
-          Content NVARCHAR(MAX) NOT NULL,
-          ImagePath NVARCHAR(500) NULL,
-          Explanation NVARCHAR(MAX) NULL,
-          PointValue DECIMAL(6,2) NOT NULL DEFAULT 1,
-          PRIMARY KEY(AttemptId, SortOrder)
-        );
-
-      IF COL_LENGTH('dbo.AttemptQuestions','QuestionType') IS NULL
-        ALTER TABLE dbo.AttemptQuestions ADD QuestionType NVARCHAR(20) NOT NULL
-        CONSTRAINT DF_AttemptQuestions_QuestionType DEFAULT 'single';
-
-      IF OBJECT_ID('dbo.AttemptAnswers','U') IS NULL
-        CREATE TABLE AttemptAnswers(
-          AttemptId INT NOT NULL REFERENCES ExamAttempts(Id) ON DELETE CASCADE,
-          AttemptQuestionOrder INT NOT NULL,
-          AnswerId INT NOT NULL,
-          Content NVARCHAR(1000) NOT NULL,
-          IsCorrect BIT NOT NULL DEFAULT 0,
-          PRIMARY KEY(AttemptId, AttemptQuestionOrder, AnswerId),
-          FOREIGN KEY(AttemptId, AttemptQuestionOrder)
-            REFERENCES AttemptQuestions(AttemptId, SortOrder)
-        );
-
-      IF OBJECT_ID('dbo.StoredFiles','U') IS NULL
-        CREATE TABLE dbo.StoredFiles(
-          FilePath NVARCHAR(500) NOT NULL PRIMARY KEY,
-          MimeType VARCHAR(100) NOT NULL,
-          Content VARBINARY(MAX) NOT NULL,
-          CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
-        );
-
-    `);
-  }
-  return pool;
+function canonicalRow(row) {
+  return Object.fromEntries(Object.entries(row).map(([key, rawValue]) => {
+    const lower = key.toLowerCase();
+    const value = rawValue != null && numericResultColumns.has(lower) ? Number(rawValue) : rawValue;
+    return [propertyNames.get(lower) || key, value];
+  }));
 }
-export { sql };
+
+function translateQuery(source) {
+  let text = source.trim().replace(/;\s*$/, '');
+
+  // PostgreSQL uses native booleans while the previous SQL Server used BIT.
+  text = text.replace(/\bISNULL\((\s*[\w.]+\s*),\s*0\s*\)/gi, 'COALESCE($1,FALSE)');
+  text = text.replace(/\bCOALESCE\((\s*[\w.]+\s*),FALSE\)\s*=\s*1\b/gi, 'COALESCE($1,FALSE)=TRUE');
+  text = text.replace(/\bCOALESCE\((\s*[\w.]+\s*),FALSE\)\s*=\s*0\b/gi, 'COALESCE($1,FALSE)=FALSE');
+  text = text.replace(/\b(\w*\.)?(IsDeleted|IsCorrect|IsPublished|ShuffleQuestions|ShuffleAnswers|RevealAnswers)\s*=\s*1\b/gi, '$1$2=TRUE');
+  text = text.replace(/\b(\w*\.)?(IsDeleted|IsCorrect|IsPublished|ShuffleQuestions|ShuffleAnswers|RevealAnswers)\s*=\s*0\b/gi, '$1$2=FALSE');
+  text = text.replace(/\bSYSUTCDATETIME\s*\(\s*\)/gi, 'CURRENT_TIMESTAMP');
+  text = text.replace(/\bCOUNT_BIG\s*\(/gi, 'COUNT(');
+  text = text.replace(/\bCHARINDEX\(\s*(@[A-Za-z_][A-Za-z0-9_]*)\s*,\s*([\w.]+)\s*\)/gi, 'POSITION($1 IN $2)');
+
+  const output = text.match(/\bOUTPUT\s+INSERTED\.(\*|[\w]+(?:\s*,\s*INSERTED\.[\w]+)*)/i);
+  if (output) {
+    const fields = output[1] === '*' ? '*' : output[1].split(/\s*,\s*/).map(part => part.replace(/^INSERTED\./i, '').toLowerCase()).join(',');
+    text = text.replace(output[0], '').replace(/\s+/g, ' ').trim();
+    text += ` RETURNING ${fields}`;
+  }
+
+  // The only TOP query in a nested scalar subquery is the scored answer lookup.
+  text = text.replace(/SELECT\s+TOP\s+1\s+aa\.IsCorrect([\s\S]*?)\)/i, 'SELECT aa.IsCorrect$1 LIMIT 1)');
+  const topMatches = [...text.matchAll(/\bSELECT\s+TOP\s+(\d+)\s+/gi)];
+  if (topMatches.length) {
+    if (topMatches.length !== 1) throw new Error('Unsupported SQL Server TOP query during PostgreSQL migration.');
+    const limit = Number(topMatches[0][1]);
+    text = text.replace(topMatches[0][0], 'SELECT ');
+    text += ` LIMIT ${limit}`;
+  }
+
+  return { text };
+}
+
+class Request {
+  constructor(owner) {
+    this.owner = owner;
+    this.values = new Map();
+  }
+  input(name, _type, value) {
+    this.values.set(String(name).toLowerCase(), value);
+    return this;
+  }
+  async query(source) {
+    const values = [];
+    let index = 0;
+    let text = source.trim().replace(/;\s*$/, '');
+    text = translateQuery(text).text.replace(/@([A-Za-z_][A-Za-z0-9_]*)/g, (_match, name) => {
+      values.push(this.values.get(name.toLowerCase()));
+      return `$${++index}`;
+    });
+    const client = this.owner instanceof Transaction ? this.owner.client : this.owner.pool;
+    const result = await client.query(text, values);
+    return { recordset: result.rows.map(canonicalRow), rowsAffected: [result.rowCount ?? 0] };
+  }
+}
+
+class Transaction {
+  constructor(pool) { this.pool = pool.pool || pool; this.client = null; }
+  async begin() {
+    this.client = await this.pool.connect();
+    await this.client.query('BEGIN');
+  }
+  async commit() {
+    try { await this.client.query('COMMIT'); } finally { this.client.release(); this.client = null; }
+  }
+  async rollback() {
+    if (!this.client) return;
+    try { await this.client.query('ROLLBACK'); } finally { this.client.release(); this.client = null; }
+  }
+}
+
+class PoolFacade {
+  constructor(pool) { this.pool = pool; }
+  request() { return new Request(this); }
+}
+
+let pool;
+let facade;
+const usingPostgres = Boolean(process.env.DATABASE_URL);
+export async function db() {
+  if (!usingPostgres) {
+    if (!pool) {
+      pool = await sqlServer.connect({
+        server: process.env.DB_SERVER || 'localhost',
+        port: Number(process.env.DB_PORT || 1433),
+        database: process.env.DB_NAME || 'QuizMasterDB',
+        user: process.env.DB_USER,
+        password: process.env.DB_PASSWORD,
+        options: { encrypt: process.env.DB_ENCRYPT === 'true', trustServerCertificate: process.env.DB_TRUST_CERT !== 'false' },
+        pool: { max: 10, min: 0, idleTimeoutMillis: 30000 }
+      });
+    }
+    return pool;
+  }
+  if (!pool) {
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: process.env.PGSSL === 'false' ? false : { rejectUnauthorized: process.env.PGSSL_REJECT_UNAUTHORIZED !== 'false' },
+      max: Number(process.env.DB_POOL_MAX || 5),
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 15000
+    });
+    pool.on('error', error => console.error('Unexpected PostgreSQL pool error:', error.message));
+    await pool.query('SELECT 1');
+    facade = new PoolFacade(pool);
+  }
+  return facade;
+}
+
+const activeSql = usingPostgres ? sql : sqlServer;
+if (usingPostgres) {
+  sql.Request = Request;
+  sql.Transaction = Transaction;
+}
+export { activeSql as sql };

@@ -43,24 +43,30 @@ export async function storeUploadFile(publicPath, uploadDir, contentType) {
   const content = await fs.readFile(localPath);
   const mimeType = contentType || MIME_TYPES[path.extname(localPath).toLowerCase()] || 'application/octet-stream';
   const pool = await db();
-  await pool.request()
+  const request = pool.request()
     .input('path', sql.NVarChar(500), publicPath)
     .input('mime', sql.VarChar(100), mimeType)
-    .input('content', sql.VarBinary(sql.MAX), content)
-    .query(`
-      UPDATE dbo.StoredFiles
-      SET MimeType=@mime, Content=@content
-      WHERE FilePath=@path;
-      IF @@ROWCOUNT=0
-        INSERT INTO dbo.StoredFiles(FilePath,MimeType,Content)
-        VALUES(@path,@mime,@content);
+    .input('content', sql.VarBinary(sql.MAX), content);
+  if (process.env.DATABASE_URL) {
+    await request.query(`
+      INSERT INTO StoredFiles(FilePath,MimeType,Content)
+      VALUES(@path,@mime,@content)
+      ON CONFLICT (FilePath) DO UPDATE SET MimeType=EXCLUDED.MimeType,Content=EXCLUDED.Content
     `);
+  } else {
+    await request.query(`
+      UPDATE dbo.StoredFiles SET MimeType=@mime,Content=@content WHERE FilePath=@path;
+      IF @@ROWCOUNT=0 INSERT INTO dbo.StoredFiles(FilePath,MimeType,Content) VALUES(@path,@mime,@content);
+    `);
+  }
 }
 
 export async function readStoredUpload(publicPath) {
   const pool = await db();
   const result = await pool.request()
     .input('path', sql.NVarChar(500), publicPath)
-    .query('SELECT MimeType,Content FROM dbo.StoredFiles WHERE FilePath=@path');
+    .query(process.env.DATABASE_URL
+      ? 'SELECT MimeType,Content FROM StoredFiles WHERE FilePath=@path'
+      : 'SELECT MimeType,Content FROM dbo.StoredFiles WHERE FilePath=@path');
   return result.recordset[0] || null;
 }

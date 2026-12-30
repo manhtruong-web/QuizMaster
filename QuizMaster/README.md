@@ -122,13 +122,12 @@ Authorization: Bearer <token>
 }
 ```
 
-## Chuẩn bị triển khai cloud
+## Triển khai cloud
 
-- Mã nguồn frontend nằm trong `QuizMaster/frontend`; đặt thư mục này làm Root Directory của Vercel và khai báo `VITE_API_ORIGIN` bằng URL Render của backend.
-- Backend chạy bằng Docker từ `QuizMaster/backend/Dockerfile`. Docker image cài Node.js và Python cùng `python-docx` để giữ chức năng nhập Word.
-- Render cần các biến `DB_SERVER`, `DB_USER`, `DB_PASSWORD`, `CLIENT_ORIGIN`; đặt `DB_ENCRYPT=true`, `DB_TRUST_CERT=false`. Không đưa giá trị bí mật vào Git.
-- Azure SQL Database giữ nguyên T-SQL hiện tại. Khi tạo database miễn phí, chọn hành vi tự tạm dừng khi hết hạn mức miễn phí để tránh phát sinh phí. Tạo database cloud mới rồi nhập dữ liệu có sao lưu từ SQL Server local; không ghi đè database hiện tại.
-- Ảnh câu hỏi và ảnh trích từ Word được lưu vào bảng `StoredFiles` để còn nguyên sau khi Render khởi động lại. Cài `database/migration_persist_uploads.sql` trên database đã chạy từ trước.
-- Trước khi chuyển dữ liệu, tạo bản sao cục bộ bằng `cd QuizMaster/backend` rồi `node scripts/migrateDatabase.js export`. Tệp được ghi trong `.local-backups/` ở thư mục gốc repository và bị Git bỏ qua. Nhập vào database cloud mới bằng `node scripts/migrateDatabase.js import ../../.local-backups/<tên-tệp-sao-lưu>` sau khi đặt `TARGET_DB_SERVER`, `TARGET_DB_NAME`, `TARGET_DB_USER`, `TARGET_DB_PASSWORD`, `TARGET_DB_ENCRYPT=true` và `TARGET_DB_TRUST_CERT=false` trong `backend/.env`. Lệnh nhập từ chối database đích đã có dữ liệu.
-- Render Free có thể ngủ khi không có truy cập; lần mở đầu có thể chờ khoảng một phút. Vercel Hobby chỉ dành cho dự án cá nhân/phi thương mại.
+- Frontend nằm trong `QuizMaster/frontend`; Vercel dùng thư mục này làm Root Directory và biến `VITE_API_ORIGIN` trỏ đến backend Render.
+- Backend chạy từ `QuizMaster/backend/Dockerfile`; image cài Node.js và Python cùng `python-docx` để giữ chức năng nhập Word.
+- Backend hỗ trợ PostgreSQL qua `DATABASE_URL` và tiếp tục hỗ trợ SQL Server cục bộ qua nhóm biến `DB_*`. Không đưa thông tin kết nối vào Git.
+- Database cloud dùng PostgreSQL schema tại `database/schema.postgresql.sql`. Script `backend/scripts/migrateToPostgres.js` chỉ nhập vào database đích rỗng, kiểm tra có bản backup SQL Server trong `.local-backups/`, rồi so sánh nội dung từng hàng trước khi commit. Database SQL Server gốc chỉ được đọc.
+- Ảnh câu hỏi và ảnh trích từ Word được lưu trong `StoredFiles` của database nên tồn tại qua lần khởi động lại backend.
+- Render Free có thể tạm dừng khi hết hạn mức và cần thời gian khởi động lại. Vercel Hobby dành cho dự án cá nhân/phi thương mại.
 - Blueprint Render nằm ở `render.yaml`; Vercel SPA rewrite nằm ở `QuizMaster/frontend/vercel.json`.

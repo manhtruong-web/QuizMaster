@@ -76,7 +76,7 @@ app.post('/api/auth/register',async(req,res)=>{
   const r=await p.request().input('n',sql.NVarChar,fullName.trim()).input('e',sql.NVarChar,email.trim().toLowerCase()).input('p',sql.NVarChar,hash).input('r',sql.VarChar,role)
    .query('INSERT INTO Users(FullName,Email,PasswordHash,Role) OUTPUT INSERTED.Id,INSERTED.FullName,INSERTED.Email,INSERTED.Role VALUES(@n,@e,@p,@r)');
   res.status(201).json({user:r.recordset[0]});
- }catch(e){res.status(e.number===2627?409:500).json({message:e.number===2627?'Email đã được sử dụng.':'Không thể tạo tài khoản.',detail:e.number?undefined:e.message});}
+ }catch(e){const duplicate=e.number===2627||e.number===2601||e.code==='23505';res.status(duplicate?409:500).json({message:duplicate?'Email đã được sử dụng.':'Không thể tạo tài khoản.',detail:duplicate?undefined:e.message});}
 });
 app.post('/api/auth/login',async(req,res)=>{
  try{
@@ -495,7 +495,7 @@ app.post('/api/attempts/start',auth,studentOnly,async(req,res)=>{
    for(const answer of item.answers){
      const correctAnswer=await p.request().input('aid',sql.Int,answer.Id).query('SELECT IsCorrect FROM Answers WHERE Id=@aid');
     await p.request().input('a',sql.Int,attempt.Id).input('o',sql.Int,i+1).input('aid',sql.Int,answer.Id)
-      .input('c',sql.NVarChar,answer.Content).input('ok',sql.Bit,correctAnswer.recordset[0]?.IsCorrect?1:0)
+      .input('c',sql.NVarChar,answer.Content).input('ok',sql.Bit,!!correctAnswer.recordset[0]?.IsCorrect)
      .query('INSERT INTO AttemptAnswers(AttemptId,AttemptQuestionOrder,AnswerId,Content,IsCorrect) VALUES(@a,@o,@aid,@c,@ok)');
    }
   }
@@ -507,6 +507,12 @@ app.post('/api/attempts/start',auth,studentOnly,async(req,res)=>{
  res.json({attemptId:attempt.Id,exam:{title:e.Title,durationMinutes:e.DurationMinutes,deadline,examMode:e.ExamMode||'test',revealAnswers:!!e.RevealAnswers},questions,savedAnswers:saved.recordset,savedSelections:savedSelections.recordset});
  }catch(e){res.status(500).json({message:'Không thể bắt đầu bài thi.',detail:e.message});}
 });
+async function saveStudentAnswer(pool,attemptId,questionId,answerId){
+ const query=process.env.DATABASE_URL
+  ? 'INSERT INTO StudentAnswers(AttemptId,QuestionId,AnswerId) VALUES(@a,@q,@v) ON CONFLICT (AttemptId,QuestionId) DO UPDATE SET AnswerId=EXCLUDED.AnswerId,UpdatedAt=CURRENT_TIMESTAMP'
+  : 'MERGE StudentAnswers AS t USING (SELECT @a AttemptId,@q QuestionId) AS s ON t.AttemptId=s.AttemptId AND t.QuestionId=s.QuestionId WHEN MATCHED THEN UPDATE SET AnswerId=@v,UpdatedAt=SYSUTCDATETIME() WHEN NOT MATCHED THEN INSERT(AttemptId,QuestionId,AnswerId) VALUES(@a,@q,@v);';
+ await pool.request().input('a',sql.Int,attemptId).input('q',sql.Int,questionId).input('v',sql.Int,answerId).query(query);
+}
 async function submitAttempt(p,id,userId,expired=false){
  const a=await p.request().input('id',sql.Int,id).input('u',sql.Int,userId).query("SELECT a.*,e.DurationMinutes FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND a.StudentId=@u");
  if(!a.recordset[0])throw new Error('Không tìm thấy bài thi');const attempt=a.recordset[0];if(attempt.Status!=='in_progress')return attempt;
@@ -531,20 +537,20 @@ async function submitAttempt(p,id,userId,expired=false){
                 AND NOT EXISTS(SELECT 1 FROM AttemptAnswers aa WHERE aa.AttemptId=@id AND aa.AttemptQuestionOrder=aq.SortOrder AND aa.AnswerId=sas.AnswerId AND aa.IsCorrect=1)
             )
           THEN 1 ELSE 0 END
-         ELSE COALESCE((SELECT TOP 1 aa.IsCorrect
+         ELSE COALESCE((SELECT CASE WHEN aa.IsCorrect=1 THEN 1 ELSE 0 END
                  FROM AttemptAnswers aa
                  WHERE aa.AttemptId=@id AND aa.AttemptQuestionOrder=aq.SortOrder
                    AND aa.AnswerId=sa.AnswerId),0)
-       END IsCorrect
+       END CorrectFlag
      FROM AttemptQuestions aq
      LEFT JOIN StudentAnswers sa ON sa.AttemptId=@id AND sa.QuestionId=aq.QuestionId
      WHERE aq.AttemptId=@id
     )
     SELECT COUNT(*) Total,
-      SUM(CASE WHEN AnswerId IS NOT NULL AND IsCorrect=1 THEN 1 ELSE 0 END) Correct,
-      SUM(CASE WHEN AnswerId IS NOT NULL AND IsCorrect=0 THEN 1 ELSE 0 END) Wrong,
+      SUM(CASE WHEN AnswerId IS NOT NULL AND CorrectFlag=1 THEN 1 ELSE 0 END) Correct,
+      SUM(CASE WHEN AnswerId IS NOT NULL AND CorrectFlag=0 THEN 1 ELSE 0 END) Wrong,
       SUM(PointValue) TotalPoints,
-      SUM(CASE WHEN AnswerId IS NOT NULL AND IsCorrect=1 THEN PointValue ELSE 0 END) EarnedPoints
+      SUM(CASE WHEN AnswerId IS NOT NULL AND CorrectFlag=1 THEN PointValue ELSE 0 END) EarnedPoints
     FROM Scored`);
  }else{
   r=await p.request().input('id',sql.Int,id).query(`SELECT COUNT(*) Total,SUM(CASE WHEN sa.AnswerId IS NOT NULL AND an.IsCorrect=1 THEN 1 ELSE 0 END) Correct,SUM(CASE WHEN sa.AnswerId IS NOT NULL AND an.IsCorrect=0 THEN 1 ELSE 0 END) Wrong,SUM(eq.PointValue) TotalPoints,SUM(CASE WHEN sa.AnswerId IS NOT NULL AND an.IsCorrect=1 THEN eq.PointValue ELSE 0 END) EarnedPoints FROM ExamQuestions eq LEFT JOIN StudentAnswers sa ON sa.QuestionId=eq.QuestionId AND sa.AttemptId=@id LEFT JOIN Answers an ON an.Id=sa.AnswerId WHERE eq.ExamId=${attempt.ExamId}`);
@@ -571,9 +577,9 @@ app.put('/api/attempts/:id/answer',auth,studentOnly,async(req,res)=>{
  }
  if(type==='multiple'){
   for(const answerId of answerIds)await p.request().input('a',sql.Int,at.Id).input('q',sql.Int,req.body.questionId).input('v',sql.Int,answerId).query('INSERT INTO StudentAnswerSelections(AttemptId,QuestionId,AnswerId) VALUES(@a,@q,@v)');
-  await p.request().input('a',sql.Int,at.Id).input('q',sql.Int,req.body.questionId).input('v',sql.Int,answerIds[0]).query(`MERGE StudentAnswers AS t USING (SELECT @a AttemptId,@q QuestionId) AS s ON t.AttemptId=s.AttemptId AND t.QuestionId=s.QuestionId WHEN MATCHED THEN UPDATE SET AnswerId=@v,UpdatedAt=SYSUTCDATETIME() WHEN NOT MATCHED THEN INSERT(AttemptId,QuestionId,AnswerId) VALUES(@a,@q,@v);`);
+  await saveStudentAnswer(p,at.Id,req.body.questionId,answerIds[0]);
  }else{
-  await p.request().input('a',sql.Int,at.Id).input('q',sql.Int,req.body.questionId).input('v',sql.Int,answerIds[0]).query(`MERGE StudentAnswers AS t USING (SELECT @a AttemptId,@q QuestionId) AS s ON t.AttemptId=s.AttemptId AND t.QuestionId=s.QuestionId WHEN MATCHED THEN UPDATE SET AnswerId=@v,UpdatedAt=SYSUTCDATETIME() WHEN NOT MATCHED THEN INSERT(AttemptId,QuestionId,AnswerId) VALUES(@a,@q,@v);`);
+  await saveStudentAnswer(p,at.Id,req.body.questionId,answerIds[0]);
  }
  const correct=await p.request().input('q',sql.Int,req.body.questionId).query('SELECT Id,Content FROM Answers WHERE QuestionId=@q AND IsCorrect=1');
  let isCorrect=false;
