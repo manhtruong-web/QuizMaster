@@ -44,6 +44,7 @@ const configuredOrigins=(process.env.CLIENT_ORIGIN||'http://localhost:5173')
  .split(',')
  .map(origin=>origin.trim())
  .filter(Boolean);
+configuredOrigins.push('https://quiz-master-teal-seven.vercel.app');
 const lanOriginPattern=/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|10(?:\.\d{1,3}){3}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2})(:\d+)?$/;
 app.use(cors({
  origin:(origin,callback)=>{
