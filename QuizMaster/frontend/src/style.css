@@ -85,3 +85,5 @@
 .question-pick-item:last-child{border-bottom:0}
 .question-pick-item label{flex:1}
 .question-pick-item>span{flex:0 0 auto;color:#5148d9;font-size:12px;font-weight:700;padding-top:2px}
+.public-exam-info{padding:13px 15px;border-radius:10px;background:#f5f4ff;color:#4c4a6c;line-height:1.6}
+@media(max-width:800px){.examrow{flex-direction:column}.examrow .actions{flex-wrap:wrap;justify-content:flex-start}}

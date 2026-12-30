@@ -101,7 +101,9 @@ BEGIN
 CREATE TABLE dbo.ExamAttempts(
   Id INT IDENTITY PRIMARY KEY,
   ExamId INT NOT NULL REFERENCES Exams(Id),
-  StudentId INT NOT NULL REFERENCES Users(Id),
+  StudentId INT NULL REFERENCES Users(Id),
+  GuestName NVARCHAR(120) NULL,
+  GuestTokenHash CHAR(64) NULL,
   StartedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
   SubmittedAt DATETIME2 NULL,
   Score DECIMAL(6,2) NULL,
@@ -112,6 +114,8 @@ CREATE TABLE dbo.ExamAttempts(
     CHECK(Status IN ('in_progress','submitted','expired'))
 );
 END;
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.ExamAttempts') AND name=N'UX_ExamAttempts_GuestTokenHash')
+  CREATE UNIQUE INDEX UX_ExamAttempts_GuestTokenHash ON dbo.ExamAttempts(GuestTokenHash) WHERE GuestTokenHash IS NOT NULL;
 IF OBJECT_ID(N'dbo.StudentAnswers',N'U') IS NULL
 BEGIN
 CREATE TABLE dbo.StudentAnswers(

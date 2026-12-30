@@ -7,10 +7,11 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { createHash, randomBytes } from 'node:crypto';
 import { db, sql } from './db.js';
 import { readStoredUpload, resolveUploadFilePath, storeUploadFile } from './fileStorage.js';
 import { buildReviewDetails } from './review.js';
-import { auth, teacherOnly, studentOnly } from './middleware.js';
+import { auth, optionalAuth, teacherOnly, studentOnly } from './middleware.js';
 import rateLimit from 'express-rate-limit';
 import { spawn } from 'child_process';
 
@@ -23,6 +24,11 @@ const normalizeDatabaseText=(value)=>{
 const distributeExamPoints=(count)=>{
  const totalCents=10000,base=Math.floor(totalCents/count),remainder=totalCents%count;
  return Array.from({length:count},(_,index)=>(base+(index<remainder?1:0))/100);
+};
+const hashGuestToken=(token)=>createHash('sha256').update(String(token)).digest('hex');
+const guestTokenFromRequest=(req)=>{
+ const token=String(req.get('x-guest-attempt-token')||'').trim();
+ return token&&token.length<=128?hashGuestToken(token):null;
 };
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadDir = path.resolve(__dirname, '../uploads');
@@ -56,7 +62,7 @@ app.use(cors({
   return callback(new Error('Origin không được phép truy cập API.'));
  },
  methods:['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
- allowedHeaders:['Content-Type','Authorization']
+ allowedHeaders:['Content-Type','Authorization','X-Guest-Attempt-Token']
 }));
 app.use(express.json({limit:'10mb'}));
 app.get('/uploads/*',async(req,res,next)=>{
@@ -383,7 +389,7 @@ app.post('/api/questions/import/save',auth,teacherOnly,async(req,res)=>{
 });
 
 // Exams
-app.get('/api/exams',auth,teacherOnly,async(req,res)=>{const p=await db(),r=await p.request().input('u',sql.Int,req.user.id).query('SELECT e.*,s.Name SubjectName,(SELECT COUNT(*) FROM ExamQuestions x WHERE x.ExamId=e.Id) QuestionCount,(SELECT COUNT(DISTINCT a.StudentId) FROM ExamAttempts a WHERE a.ExamId=e.Id) StudentCount FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.CreatedBy=@u ORDER BY e.Id DESC');res.json(r.recordset);});
+app.get('/api/exams',auth,teacherOnly,async(req,res)=>{const p=await db(),r=await p.request().input('u',sql.Int,req.user.id).query('SELECT e.*,s.Name SubjectName,(SELECT COUNT(*) FROM ExamQuestions x WHERE x.ExamId=e.Id) QuestionCount,(SELECT COUNT(DISTINCT a.StudentId)+COALESCE(SUM(CASE WHEN a.StudentId IS NULL THEN 1 ELSE 0 END),0) FROM ExamAttempts a WHERE a.ExamId=e.Id) StudentCount FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.CreatedBy=@u ORDER BY e.Id DESC');res.json(r.recordset);});
 app.post('/api/exams',auth,teacherOnly,async(req,res)=>{
  try{const {title,subjectId,durationMinutes,questionIds,shuffleQuestions=true,shuffleAnswers=true,isPublished=false,examMode='test',revealAnswers=false}=req.body;
  if(!title?.trim()||!Number.isInteger(Number(subjectId))||Number(subjectId)<1||!Number.isInteger(Number(durationMinutes))||durationMinutes<1||!Array.isArray(questionIds)||!questionIds.length||questionIds.length>500)return res.status(400).json({message:'Nhập tên, môn học, thời gian và chọn từ 1 đến 500 câu hỏi.'});
@@ -479,14 +485,41 @@ app.put('/api/exams/:id',auth,teacherOnly,async(req,res)=>{
 });
 app.put('/api/exams/:id/publish',auth,teacherOnly,async(req,res)=>{const p=await db();await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).input('v',sql.Bit,!!req.body.isPublished).query('UPDATE Exams SET IsPublished=@v WHERE Id=@id AND CreatedBy=@u');res.json({message:'Đã cập nhật trạng thái đề thi.'});});
 app.delete('/api/exams/:id',auth,teacherOnly,async(req,res)=>{try{const p=await db();await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query('DELETE FROM Exams WHERE Id=@id AND CreatedBy=@u');res.json({message:'Đã xóa đề thi.'});}catch(e){res.status(409).json({message:'Không thể xóa đề thi đã có lượt thi.'});}});
-app.get('/api/exams/code/:code',auth,studentOnly,async(req,res)=>{
+app.get('/api/exams/code/:code',async(req,res)=>{
  const p=await db(),r=await p.request().input('c',sql.VarChar,req.params.code.toUpperCase()).query('SELECT e.Id,e.Title,e.DurationMinutes,e.AccessCode,s.Name SubjectName FROM Exams e JOIN Subjects s ON s.Id=e.SubjectId WHERE e.AccessCode=@c AND e.IsPublished=1');
  if(!r.recordset[0])return res.status(404).json({message:'Không tìm thấy đề thi hoặc đề chưa được công bố.'});res.json(r.recordset[0]);
 });
-app.post('/api/attempts/start',auth,studentOnly,async(req,res)=>{
- try{const p=await db(),r=await p.request().input('c',sql.VarChar,req.body.code?.toUpperCase()).query('SELECT * FROM Exams WHERE AccessCode=@c AND IsPublished=1');const e=r.recordset[0];if(!e)return res.status(404).json({message:'Mã đề không hợp lệ.'});
- const existing=await p.request().input('e',sql.Int,e.Id).input('u',sql.Int,req.user.id).query("SELECT TOP 1 * FROM ExamAttempts WHERE ExamId=@e AND StudentId=@u AND Status='in_progress' ORDER BY Id DESC");
- let attempt=existing.recordset[0];if(!attempt){const a=await p.request().input('e',sql.Int,e.Id).input('u',sql.Int,req.user.id).query('INSERT INTO ExamAttempts(ExamId,StudentId) OUTPUT INSERTED.* VALUES(@e,@u)');attempt=a.recordset[0];}
+app.post('/api/attempts/start',optionalAuth,async(req,res)=>{
+ try{
+ const p=await db(),code=String(req.body.code||'').trim().toUpperCase();
+ const r=await p.request().input('c',sql.VarChar,code).query('SELECT * FROM Exams WHERE AccessCode=@c AND IsPublished=1');
+ const e=r.recordset[0];if(!e)return res.status(404).json({message:'Không tìm thấy đề thi hoặc đề chưa được công bố.'});
+ const userId=req.user?.role==='student'?Number(req.user.id):null;
+ let attempt=null,guestToken=null,guestTokenHash=null,guestName='';
+ if(userId){
+  const existing=await p.request().input('e',sql.Int,e.Id).input('u',sql.Int,userId).query("SELECT TOP 1 * FROM ExamAttempts WHERE ExamId=@e AND StudentId=@u AND Status='in_progress' ORDER BY Id DESC");
+  attempt=existing.recordset[0]||null;
+ }else{
+  const submittedToken=String(req.body.guestToken||'').trim();
+  if(submittedToken){
+   if(submittedToken.length>128)return res.status(400).json({message:'Mã truy cập lượt làm không hợp lệ.'});
+   guestToken=submittedToken;guestTokenHash=hashGuestToken(guestToken);
+   const existing=await p.request().input('e',sql.Int,e.Id).input('h',sql.VarChar(64),guestTokenHash).query('SELECT TOP 1 * FROM ExamAttempts WHERE ExamId=@e AND GuestTokenHash=@h ORDER BY Id DESC');
+   attempt=existing.recordset[0]||null;
+   if(!attempt)return res.status(403).json({message:'Không xác thực được lượt làm này. Hãy nhập tên để bắt đầu lượt mới.'});
+   guestName=attempt.GuestName||'';
+   if(attempt.Status!=='in_progress')return res.status(409).json({message:'Bài thi này đã nộp. Đang mở kết quả.',attemptId:attempt.Id});
+  }else{
+   guestName=normalizeDatabaseText(req.body.studentName||'').replace(/\s+/g,' ');
+   if(!guestName||guestName.length>120)return res.status(400).json({message:'Vui lòng nhập tên (tối đa 120 ký tự).'});
+   guestToken=randomBytes(32).toString('base64url');guestTokenHash=hashGuestToken(guestToken);
+  }
+ }
+ if(!attempt){
+  const created=await p.request().input('e',sql.Int,e.Id).input('u',sql.Int,userId).input('n',sql.NVarChar(120),userId?null:guestName).input('h',sql.VarChar(64),guestTokenHash)
+   .query('INSERT INTO ExamAttempts(ExamId,StudentId,GuestName,GuestTokenHash) OUTPUT INSERTED.* VALUES(@e,@u,@n,@h)');
+  attempt=created.recordset[0];
+ }
  const snapshotCount=await p.request().input('a',sql.Int,attempt.Id).query('SELECT COUNT(*) n FROM AttemptQuestions WHERE AttemptId=@a');
  let questions=[];
  if(snapshotCount.recordset[0].n){
@@ -521,8 +554,8 @@ app.post('/api/attempts/start',auth,studentOnly,async(req,res)=>{
  const saved=await p.request().input('a',sql.Int,attempt.Id).query('SELECT QuestionId,AnswerId FROM StudentAnswers WHERE AttemptId=@a');
  const savedSelections=await p.request().input('a',sql.Int,attempt.Id).query('SELECT QuestionId,AnswerId FROM StudentAnswerSelections WHERE AttemptId=@a');
  const deadline=new Date(new Date(attempt.StartedAt).getTime()+e.DurationMinutes*60000);
- if(Date.now()>deadline.getTime()){await submitAttempt(p,attempt.Id,req.user.id,true);return res.status(409).json({message:'Thời gian làm bài đã hết.'});}
- res.json({attemptId:attempt.Id,exam:{title:e.Title,durationMinutes:e.DurationMinutes,deadline,examMode:e.ExamMode||'test',revealAnswers:!!e.RevealAnswers},questions,savedAnswers:saved.recordset,savedSelections:savedSelections.recordset});
+ if(Date.now()>deadline.getTime()){await submitAttempt(p,attempt.Id,userId,true,guestTokenHash);return res.status(409).json({message:'Thời gian làm bài đã hết.',attemptId:attempt.Id});}
+ res.json({attemptId:attempt.Id,studentName:userId?(req.user.fullName||''):guestName,guestToken,exam:{title:e.Title,durationMinutes:e.DurationMinutes,deadline,examMode:e.ExamMode||'test',revealAnswers:!!e.RevealAnswers},questions,savedAnswers:saved.recordset,savedSelections:savedSelections.recordset});
  }catch(e){res.status(500).json({message:'Không thể bắt đầu bài thi.',detail:e.message});}
 });
 async function saveStudentAnswer(pool,attemptId,questionId,answerId){
@@ -531,8 +564,8 @@ async function saveStudentAnswer(pool,attemptId,questionId,answerId){
   : 'MERGE StudentAnswers AS t USING (SELECT @a AttemptId,@q QuestionId) AS s ON t.AttemptId=s.AttemptId AND t.QuestionId=s.QuestionId WHEN MATCHED THEN UPDATE SET AnswerId=@v,UpdatedAt=SYSUTCDATETIME() WHEN NOT MATCHED THEN INSERT(AttemptId,QuestionId,AnswerId) VALUES(@a,@q,@v);';
  await pool.request().input('a',sql.Int,attemptId).input('q',sql.Int,questionId).input('v',sql.Int,answerId).query(query);
 }
-async function submitAttempt(p,id,userId,expired=false){
- const a=await p.request().input('id',sql.Int,id).input('u',sql.Int,userId).query("SELECT a.*,e.DurationMinutes FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND a.StudentId=@u");
+async function submitAttempt(p,id,userId,expired=false,guestTokenHash=null){
+ const a=await p.request().input('id',sql.Int,id).input('u',sql.Int,userId||null).input('h',sql.VarChar(64),guestTokenHash).query("SELECT a.*,e.DurationMinutes FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND ((@u IS NOT NULL AND a.StudentId=@u) OR (@h IS NOT NULL AND a.GuestTokenHash=@h))");
  if(!a.recordset[0])throw new Error('Không tìm thấy bài thi');const attempt=a.recordset[0];if(attempt.Status!=='in_progress')return attempt;
  const due=new Date(attempt.StartedAt).getTime()+attempt.DurationMinutes*60000;if(Date.now()>due)expired=true;
  const snapshotCount=await p.request().input('id',sql.Int,id).query('SELECT COUNT(*) n FROM AttemptQuestions WHERE AttemptId=@id');
@@ -577,9 +610,9 @@ async function submitAttempt(p,id,userId,expired=false){
  const out=await p.request().input('id',sql.Int,id).input('score',sql.Decimal(6,2),score).input('c',sql.Int,correct).input('w',sql.Int,wrong).input('n',sql.Int,unanswered).input('status',sql.VarChar,expired?'expired':'submitted').query("UPDATE ExamAttempts SET SubmittedAt=SYSUTCDATETIME(),Score=@score,CorrectCount=@c,WrongCount=@w,UnansweredCount=@n,Status=@status OUTPUT INSERTED.* WHERE Id=@id");
  return out.recordset[0];
 }
-app.put('/api/attempts/:id/answer',auth,studentOnly,async(req,res)=>{
- try{const p=await db(),a=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query("SELECT a.*,e.DurationMinutes,e.ExamMode,e.RevealAnswers FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND a.StudentId=@u AND a.Status='in_progress'");
- if(!a.recordset[0])return res.status(404).json({message:'Bài thi không tồn tại hoặc đã nộp.'});const at=a.recordset[0];if(Date.now()>new Date(at.StartedAt).getTime()+at.DurationMinutes*60000){await submitAttempt(p,at.Id,req.user.id,true);return res.status(409).json({message:'Đã hết giờ, bài thi được tự động nộp.'});}
+app.put('/api/attempts/:id/answer',optionalAuth,async(req,res)=>{
+ try{const p=await db(),userId=req.user?.role==='student'?Number(req.user.id):null,guestTokenHash=guestTokenFromRequest(req),a=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,userId).input('h',sql.VarChar(64),guestTokenHash).query("SELECT a.*,e.DurationMinutes,e.ExamMode,e.RevealAnswers FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND ((@u IS NOT NULL AND a.StudentId=@u) OR (@h IS NOT NULL AND a.GuestTokenHash=@h)) AND a.Status='in_progress'");
+ if(!a.recordset[0])return res.status(404).json({message:'Bài thi không tồn tại hoặc đã nộp.'});const at=a.recordset[0];if(Date.now()>new Date(at.StartedAt).getTime()+at.DurationMinutes*60000){await submitAttempt(p,at.Id,userId,true,guestTokenHash);return res.status(409).json({message:'Đã hết giờ, bài thi được tự động nộp.',attemptId:at.Id});}
  const existingAnswer=await p.request().input('a',sql.Int,at.Id).input('q',sql.Int,req.body.questionId).query('SELECT TOP 1 AnswerId FROM StudentAnswers WHERE AttemptId=@a AND QuestionId=@q');
  const existingSelection=await p.request().input('a',sql.Int,at.Id).input('q',sql.Int,req.body.questionId).query('SELECT TOP 1 AnswerId FROM StudentAnswerSelections WHERE AttemptId=@a AND QuestionId=@q');
  if(existingAnswer.recordset[0]?.AnswerId!=null||existingSelection.recordset[0]?.AnswerId!=null)return res.status(409).json({message:'Câu này đã được trả lời và không thể thay đổi.'});
@@ -609,7 +642,7 @@ app.put('/api/attempts/:id/answer',auth,studentOnly,async(req,res)=>{
  res.json({saved:true,feedback:{isCorrect,explanation:question.recordset[0]?.Explanation||'',correctAnswers:correct.recordset}});
  }catch(e){res.status(500).json({message:'Không lưu được câu trả lời.',detail:e.message});}
 });
-app.post('/api/attempts/:id/submit',auth,studentOnly,async(req,res)=>{try{const p=await db(),a=await submitAttempt(p,Number(req.params.id),req.user.id);res.json({score:a.Score,correct:a.CorrectCount,wrong:a.WrongCount,unanswered:a.UnansweredCount,status:a.Status});}catch(e){res.status(400).json({message:'Không thể nộp bài.',detail:e.message});}});
+app.post('/api/attempts/:id/submit',optionalAuth,async(req,res)=>{try{const p=await db(),userId=req.user?.role==='student'?Number(req.user.id):null,guestTokenHash=guestTokenFromRequest(req),a=await submitAttempt(p,Number(req.params.id),userId,false,guestTokenHash);res.json({score:a.Score,correct:a.CorrectCount,wrong:a.WrongCount,unanswered:a.UnansweredCount,status:a.Status});}catch(e){res.status(400).json({message:'Không thể nộp bài.',detail:e.message});}});
 app.get('/api/attempts/history',auth,studentOnly,async(req,res)=>{
  try{
   const p=await db();
@@ -621,13 +654,13 @@ app.get('/api/attempts/history',auth,studentOnly,async(req,res)=>{
   res.json(r.recordset);
  }catch(e){res.status(500).json({message:'Không thể tải lịch sử làm bài.',detail:e.message});}
 });
-app.get('/api/attempts/:id/review',auth,async(req,res)=>{
+app.get('/api/attempts/:id/review',optionalAuth,async(req,res)=>{
  try{
   const p=await db();
-  const attempt=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).input('role',sql.VarChar(20),req.user.role).query(`
-   SELECT a.*,e.Title,s.Name SubjectName,u.FullName StudentName
-   FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId JOIN Subjects s ON s.Id=e.SubjectId JOIN Users u ON u.Id=a.StudentId
-   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u))`);
+  const attempt=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user?.id||null).input('role',sql.VarChar(20),req.user?.role||null).input('h',sql.VarChar(64),guestTokenFromRequest(req)).query(`
+   SELECT a.Id,a.ExamId,a.StudentId,a.GuestName,COALESCE(u.FullName,a.GuestName) StudentName,a.StartedAt,a.SubmittedAt,a.Score,a.CorrectCount,a.WrongCount,a.UnansweredCount,a.Status,e.Title,s.Name SubjectName
+   FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId JOIN Subjects s ON s.Id=e.SubjectId LEFT JOIN Users u ON u.Id=a.StudentId
+   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u) OR (a.GuestTokenHash=@h AND @h IS NOT NULL))`);
   if(!attempt.recordset[0])return res.status(404).json({message:'Không tìm thấy bài làm.'});
   const a=attempt.recordset[0];
   if(a.Status==='in_progress')return res.status(409).json({message:'Chỉ xem lại được bài làm sau khi đã nộp.'});
@@ -649,19 +682,19 @@ app.get('/api/exams/:id/attempts',auth,teacherOnly,async(req,res)=>{
  try{
   const p=await db();
   const r=await p.request().input('exam',sql.Int,req.params.id).input('u',sql.Int,req.user.id).query(`
-   SELECT a.Id,a.StudentId,u.FullName StudentName,u.Email,a.StartedAt,a.SubmittedAt,a.Score,a.CorrectCount,a.WrongCount,a.UnansweredCount,a.Status
-   FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId JOIN Users u ON u.Id=a.StudentId
+   SELECT a.Id,a.StudentId,a.GuestName,COALESCE(u.FullName,a.GuestName) StudentName,u.Email,a.StartedAt,a.SubmittedAt,a.Score,a.CorrectCount,a.WrongCount,a.UnansweredCount,a.Status
+   FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId LEFT JOIN Users u ON u.Id=a.StudentId
    WHERE a.ExamId=@exam AND e.CreatedBy=@u ORDER BY a.StartedAt DESC`);
   res.json(r.recordset);
  }catch(e){res.status(500).json({message:'Không thể tải danh sách bài làm.',detail:e.detail?.message||e.message});}
 });
-app.get('/api/attempts/:id/result',auth,async(req,res)=>{
+app.get('/api/attempts/:id/result',optionalAuth,async(req,res)=>{
  try{
   const p=await db();
-  const r=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user.id).input('role',sql.VarChar(20),req.user.role).query(`
+  const r=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user?.id||null).input('role',sql.VarChar(20),req.user?.role||null).input('h',sql.VarChar(64),guestTokenFromRequest(req)).query(`
    SELECT a.Id,a.Score,a.CorrectCount,a.WrongCount,a.UnansweredCount,a.Status,a.StartedAt,a.SubmittedAt,e.Title
    FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId
-   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u))`);
+   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u) OR (a.GuestTokenHash=@h AND @h IS NOT NULL))`);
   if(!r.recordset[0])return res.status(404).json({message:'Không tìm thấy kết quả.'});
   res.json(r.recordset[0]);
  }catch(e){res.status(500).json({message:'Không thể tải kết quả.',detail:e.message});}

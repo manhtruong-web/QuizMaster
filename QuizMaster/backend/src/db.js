@@ -15,7 +15,7 @@ const sql = {
 };
 
 const propertyNames = new Map(
-  'Id FullName Email PasswordHash Role CreatedAt Name Description CreatedBy CreatorName TeacherId StudentName SubjectId FileName FilePath ImportedBy ImportedAt TopicId Content ImagePath Explanation IsDeleted IsCorrect QuestionType ImportBatchId MimeType PointValue Title AccessCode DurationMinutes IsPublished ShuffleQuestions ShuffleAnswers ExamMode RevealAnswers StudentId StartedAt SubmittedAt Score CorrectCount WrongCount UnansweredCount Status ExamId QuestionId AnswerId UpdatedAt SortOrder AttemptId AttemptQuestionOrder Total EarnedPoints TotalPoints SubjectName QuestionCount StudentCount ImportFileName ImportDate Count Correct Wrong n'.split(' ').map(name => [name.toLowerCase(), name])
+  'Id FullName Email PasswordHash Role CreatedAt Name Description CreatedBy CreatorName TeacherId StudentName SubjectId GuestName GuestTokenHash FileName FilePath ImportedBy ImportedAt TopicId Content ImagePath Explanation IsDeleted IsCorrect QuestionType ImportBatchId MimeType PointValue Title AccessCode DurationMinutes IsPublished ShuffleQuestions ShuffleAnswers ExamMode RevealAnswers StudentId StartedAt SubmittedAt Score CorrectCount WrongCount UnansweredCount Status ExamId QuestionId AnswerId UpdatedAt SortOrder AttemptId AttemptQuestionOrder Total EarnedPoints TotalPoints SubjectName QuestionCount StudentCount ImportFileName ImportDate Count Correct Wrong n'.split(' ').map(name => [name.toLowerCase(), name])
 );
 const numericResultColumns = new Set(['n','count','questioncount','studentcount','total','correct','wrong','earnedpoints','totalpoints','pointvalue','score']);
 
