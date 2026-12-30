@@ -1,6 +1,7 @@
 FROM node:20-bookworm-slim
 
 ENV NODE_ENV=production
+ENV HOST=0.0.0.0
 ENV PYTHON_BIN=python
 ENV PATH="/opt/venv/bin:$PATH"
 
@@ -10,13 +11,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY QuizMaster/backend/package.json QuizMaster/backend/package-lock.json ./
+COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-COPY QuizMaster/backend/requirements.txt ./requirements.txt
+COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY QuizMaster/backend/src ./src
+COPY src ./src
 RUN mkdir -p ./uploads
 
 EXPOSE 10000
