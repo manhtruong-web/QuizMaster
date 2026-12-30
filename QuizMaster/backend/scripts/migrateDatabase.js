@@ -74,8 +74,8 @@ function parameterType(column) {
     case 'float': return sql.Float;
     case 'int': return sql.Int;
     case 'money': return sql.Money;
-    case 'nchar': return sql.NChar(size < 0 ? sql.MAX : Math.max(1, Math.floor(size / 2)));
-    case 'nvarchar': return sql.NVarChar(size < 0 ? sql.MAX : Math.max(1, Math.floor(size / 2)));
+    case 'nchar': return sql.NChar(size < 0 ? sql.MAX : Math.max(1, size));
+    case 'nvarchar': return sql.NVarChar(size < 0 ? sql.MAX : Math.max(1, size));
     case 'real': return sql.Real;
     case 'smalldatetime': return sql.SmallDateTime;
     case 'smallint': return sql.SmallInt;
