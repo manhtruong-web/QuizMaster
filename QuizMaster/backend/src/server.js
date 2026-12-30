@@ -565,7 +565,7 @@ async function saveStudentAnswer(pool,attemptId,questionId,answerId){
  await pool.request().input('a',sql.Int,attemptId).input('q',sql.Int,questionId).input('v',sql.Int,answerId).query(query);
 }
 async function submitAttempt(p,id,userId,expired=false,guestTokenHash=null){
- const a=await p.request().input('id',sql.Int,id).input('u',sql.Int,userId||null).input('h',sql.VarChar(64),guestTokenHash).query("SELECT a.*,e.DurationMinutes FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND ((@u IS NOT NULL AND a.StudentId=@u) OR (@h IS NOT NULL AND a.GuestTokenHash=@h))");
+ const a=await p.request().input('id',sql.Int,id).input('u',sql.Int,userId||null).input('h',sql.VarChar(64),guestTokenHash).query("SELECT a.*,e.DurationMinutes FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND (a.StudentId=@u OR a.GuestTokenHash=@h)");
  if(!a.recordset[0])throw new Error('Không tìm thấy bài thi');const attempt=a.recordset[0];if(attempt.Status!=='in_progress')return attempt;
  const due=new Date(attempt.StartedAt).getTime()+attempt.DurationMinutes*60000;if(Date.now()>due)expired=true;
  const snapshotCount=await p.request().input('id',sql.Int,id).query('SELECT COUNT(*) n FROM AttemptQuestions WHERE AttemptId=@id');
@@ -611,7 +611,7 @@ async function submitAttempt(p,id,userId,expired=false,guestTokenHash=null){
  return out.recordset[0];
 }
 app.put('/api/attempts/:id/answer',optionalAuth,async(req,res)=>{
- try{const p=await db(),userId=req.user?.role==='student'?Number(req.user.id):null,guestTokenHash=guestTokenFromRequest(req),a=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,userId).input('h',sql.VarChar(64),guestTokenHash).query("SELECT a.*,e.DurationMinutes,e.ExamMode,e.RevealAnswers FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND ((@u IS NOT NULL AND a.StudentId=@u) OR (@h IS NOT NULL AND a.GuestTokenHash=@h)) AND a.Status='in_progress'");
+ try{const p=await db(),userId=req.user?.role==='student'?Number(req.user.id):null,guestTokenHash=guestTokenFromRequest(req),a=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,userId).input('h',sql.VarChar(64),guestTokenHash).query("SELECT a.*,e.DurationMinutes,e.ExamMode,e.RevealAnswers FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId WHERE a.Id=@id AND (a.StudentId=@u OR a.GuestTokenHash=@h) AND a.Status='in_progress'");
  if(!a.recordset[0])return res.status(404).json({message:'Bài thi không tồn tại hoặc đã nộp.'});const at=a.recordset[0];if(Date.now()>new Date(at.StartedAt).getTime()+at.DurationMinutes*60000){await submitAttempt(p,at.Id,userId,true,guestTokenHash);return res.status(409).json({message:'Đã hết giờ, bài thi được tự động nộp.',attemptId:at.Id});}
  const existingAnswer=await p.request().input('a',sql.Int,at.Id).input('q',sql.Int,req.body.questionId).query('SELECT TOP 1 AnswerId FROM StudentAnswers WHERE AttemptId=@a AND QuestionId=@q');
  const existingSelection=await p.request().input('a',sql.Int,at.Id).input('q',sql.Int,req.body.questionId).query('SELECT TOP 1 AnswerId FROM StudentAnswerSelections WHERE AttemptId=@a AND QuestionId=@q');
@@ -660,7 +660,7 @@ app.get('/api/attempts/:id/review',optionalAuth,async(req,res)=>{
   const attempt=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user?.id||null).input('role',sql.VarChar(20),req.user?.role||null).input('h',sql.VarChar(64),guestTokenFromRequest(req)).query(`
    SELECT a.Id,a.ExamId,a.StudentId,a.GuestName,COALESCE(u.FullName,a.GuestName) StudentName,a.StartedAt,a.SubmittedAt,a.Score,a.CorrectCount,a.WrongCount,a.UnansweredCount,a.Status,e.Title,s.Name SubjectName
    FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId JOIN Subjects s ON s.Id=e.SubjectId LEFT JOIN Users u ON u.Id=a.StudentId
-   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u) OR (a.GuestTokenHash=@h AND @h IS NOT NULL))`);
+   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u) OR a.GuestTokenHash=@h)`);
   if(!attempt.recordset[0])return res.status(404).json({message:'Không tìm thấy bài làm.'});
   const a=attempt.recordset[0];
   if(a.Status==='in_progress')return res.status(409).json({message:'Chỉ xem lại được bài làm sau khi đã nộp.'});
@@ -694,7 +694,7 @@ app.get('/api/attempts/:id/result',optionalAuth,async(req,res)=>{
   const r=await p.request().input('id',sql.Int,req.params.id).input('u',sql.Int,req.user?.id||null).input('role',sql.VarChar(20),req.user?.role||null).input('h',sql.VarChar(64),guestTokenFromRequest(req)).query(`
    SELECT a.Id,a.Score,a.CorrectCount,a.WrongCount,a.UnansweredCount,a.Status,a.StartedAt,a.SubmittedAt,e.Title
    FROM ExamAttempts a JOIN Exams e ON e.Id=a.ExamId
-   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u) OR (a.GuestTokenHash=@h AND @h IS NOT NULL))`);
+   WHERE a.Id=@id AND (a.StudentId=@u OR (@role='teacher' AND e.CreatedBy=@u) OR a.GuestTokenHash=@h)`);
   if(!r.recordset[0])return res.status(404).json({message:'Không tìm thấy kết quả.'});
   res.json(r.recordset[0]);
  }catch(e){res.status(500).json({message:'Không thể tải kết quả.',detail:e.message});}
