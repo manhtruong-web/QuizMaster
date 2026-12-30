@@ -2,6 +2,7 @@ FROM node:20-bookworm-slim
 
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
+ENV PORT=10000
 ENV PYTHON_BIN=python
 ENV PATH="/opt/venv/bin:$PATH"
 
