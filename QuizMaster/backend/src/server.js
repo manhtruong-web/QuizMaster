@@ -310,6 +310,7 @@ app.post('/api/questions/import/save',auth,teacherOnly,async(req,res)=>{
    };
    for(const item of questions){
     const content=normalizeDatabaseText(item.content||'');
+    const explanation=normalizeDatabaseText(item.explanation||'')||null;
     let type=['single','multiple','true_false','essay'].includes(item.type)?item.type:'single';
     const answers=Array.isArray(item.answers)?item.answers:[];
     if(!content){failed++;continue;}
@@ -329,9 +330,17 @@ app.post('/api/questions/import/save',auth,teacherOnly,async(req,res)=>{
      if(hasEmptyAnswer){failed++;continue;}
     }
     const duplicate=await new sql.Request(tx).input('subject',sql.Int,subjectId).input('content',sql.NVarChar,content)
-     .query('SELECT Id,ImportBatchId,IsDeleted FROM Questions WHERE SubjectId=@subject AND Content=@content');
+     .query('SELECT Id,ImportBatchId,IsDeleted,Explanation FROM Questions WHERE SubjectId=@subject AND Content=@content');
     if(duplicate.recordset.length){
      duplicates++;
+     if(explanation){
+      for(const row of duplicate.recordset){
+       if(!String(row.Explanation||'').trim()){
+        await new sql.Request(tx).input('questionId',sql.Int,row.Id).input('explanation',sql.NVarChar,explanation)
+         .query('UPDATE Questions SET Explanation=@explanation WHERE Id=@questionId');
+       }
+      }
+     }
      const untagged=duplicate.recordset.filter(row=>row.ImportBatchId==null);
      if(untagged.length){
       const batchId=await ensureImportBatch();
@@ -350,8 +359,8 @@ app.post('/api/questions/import/save',auth,teacherOnly,async(req,res)=>{
      }
     await ensureImportBatch();
     const inserted=await new sql.Request(tx).input('subject',sql.Int,subjectId).input('content',sql.NVarChar,content)
-      .input('type',sql.NVarChar,type).input('user',sql.Int,req.user.id).input('batch',sql.Int,importBatchId)
-      .query('INSERT INTO Questions(SubjectId,Content,ImagePath,CreatedBy,QuestionType,ImportBatchId) OUTPUT INSERTED.Id VALUES(@subject,@content,NULL,@user,@type,@batch)');
+      .input('explanation',sql.NVarChar,explanation).input('type',sql.NVarChar,type).input('user',sql.Int,req.user.id).input('batch',sql.Int,importBatchId)
+      .query('INSERT INTO Questions(SubjectId,Content,ImagePath,Explanation,CreatedBy,QuestionType,ImportBatchId) OUTPUT INSERTED.Id VALUES(@subject,@content,NULL,@explanation,@user,@type,@batch)');
     if(type!=='essay'){
      for(let i=0;i<answers.length;i++){
       const answer=answers[i];

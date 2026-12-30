@@ -15,6 +15,7 @@ from docx.text.paragraph import Paragraph
 QUESTION_RE = re.compile(r"^\s*(?:Câu\s*)?(?:Q(?:uestion)?\s*)?(\d+)\s*[\.\):\-]\s*(.*)", re.I)
 ANSWER_RE = re.compile(r"^\s*(?:[✓✔☑*]\s*)*([A-ZА-Я])\s*[.)－\-]\s*(?:[✓✔☑*]\s*)*(.*)", re.I)
 KEY_RE = re.compile(r"(?:ĐÁP\s*ÁN|Đáp\s*án|Answer|Answers?|KEY)\s*:?\s*(.*)", re.I)
+EXPLANATION_RE = re.compile(r"^\s*(?:Giải\s*thích(?:\s+đáp\s+án)?|Lời\s+giải|Explanation)\s*[:：]\s*(.*)$", re.I)
 MARK_RE = re.compile(r"^[✓✔\*]\s*")
 
 
@@ -239,6 +240,8 @@ def main():
                 "correct": [],
                 "status": "unidentified",
                 "warning": "",
+                "explanation": "",
+                "_in_explanation": False,
             }
             for label, option_text in inline_options:
                 if option_text:
@@ -265,7 +268,17 @@ def main():
                     "correct": [],
                     "status": "unidentified",
                     "warning": "",
+                    "explanation": "",
+                    "_in_explanation": False,
                 }
+            continue
+        explanation_match = EXPLANATION_RE.match(text)
+        if current and explanation_match:
+            current["_in_explanation"] = True
+            current["explanation"] = normalize_text(explanation_match.group(1))
+            continue
+        if current and current["_in_explanation"]:
+            current["explanation"] = normalize_text(current["explanation"] + "\n" + text)
             continue
         answer_match = ANSWER_RE.match(text)
         if answer_match and current:
@@ -347,6 +360,7 @@ def main():
 
     for q in questions:
         q.pop("_formats", None)
+        q.pop("_in_explanation", None)
 
     if not questions:
         print(json.dumps({"error": "Không tìm thấy câu hỏi có định dạng hợp lệ trong file Word."}))

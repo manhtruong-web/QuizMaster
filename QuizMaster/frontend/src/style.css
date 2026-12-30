@@ -77,3 +77,4 @@
 .answer-tag.correct-tag{color:#117345}
 .answer-tag.selected-tag{color:#a22d2d}
 @media(max-width:800px){.stats.result-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.review-answer-tags{justify-content:flex-start;width:100%;margin:4px 0 0}.review-option{flex-wrap:wrap}.result-actions>*{flex:1 1 100%}}
+.question-explanation{margin-top:9px;padding:10px 12px;border-left:3px solid #554be5;border-radius:0 8px 8px 0;background:#f7f7ff;color:#536078;white-space:pre-wrap;line-height:1.55;font-size:13px}

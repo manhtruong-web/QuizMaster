@@ -68,3 +68,32 @@ def test_question_and_options_on_same_line():
         assert question["content"] == "Thủ đô của Việt Nam là gì?"
         assert [answer["label"] for answer in question["answers"]] == ["A", "B", "C", "D"]
         assert question["answers"][1]["content"] == "Hà Nội"
+
+
+def test_explanation_is_kept_separate_from_last_answer():
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "explanation.docx"
+        doc = Document()
+        doc.add_paragraph("Câu 20. Trong logic mệnh đề, mỗi mệnh đề cơ bản có thể nhận những giá trị nào?")
+        doc.add_paragraph("A. Số nguyên bất kỳ")
+        doc.add_paragraph("B. Một chuỗi ký tự tự do")
+        doc.add_paragraph("C. Giá trị đúng hoặc sai")
+        doc.add_paragraph("D. Một giá trị xác suất bắt buộc")
+        p = doc.add_paragraph()
+        p.add_run("Giải thích: ").italic = True
+        p.add_run("Mệnh đề là phát biểu chỉ nhận một trong hai giá trị: đúng hoặc sai.").italic = True
+        doc.add_paragraph("Đây là phần giải thích tiếp tục ở đoạn sau.")
+        doc.add_paragraph("Câu 21. Câu hỏi kế tiếp?")
+        doc.add_paragraph("A. Có")
+        doc.add_paragraph("B. Không")
+        doc.save(path)
+
+        payload = run_parser(path)
+        question = payload["questions"][0]
+
+        assert question["explanation"] == (
+            "Mệnh đề là phát biểu chỉ nhận một trong hai giá trị: đúng hoặc sai.\n"
+            "Đây là phần giải thích tiếp tục ở đoạn sau."
+        )
+        assert question["answers"][-1]["content"] == "Một giá trị xác suất bắt buộc"
+        assert payload["questions"][1]["explanation"] == ""
