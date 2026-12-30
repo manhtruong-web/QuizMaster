@@ -64,6 +64,7 @@ app.get('/uploads/*',async(req,res,next)=>{
 app.use('/uploads',express.static(uploadDir));
 app.use('/api/auth',rateLimit({windowMs:15*60*1000,limit:100}));
 
+app.get('/api/health/live',(_req,res)=>res.json({ok:true,service:'quizmaster-api'}));
 app.get('/api/health',async(_req,res)=>{try{await db();res.json({ok:true,database:'connected'});}catch{res.status(500).json({ok:false,message:'Không kết nối được cơ sở dữ liệu.'});}});
 app.post('/api/auth/register',async(req,res)=>{
  try{

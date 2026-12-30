@@ -6,7 +6,7 @@ services:
     rootDir: ./QuizMaster/backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /api/health
+    healthCheckPath: /api/health/live
     envVars:
       - key: NODE_ENV
         value: production
